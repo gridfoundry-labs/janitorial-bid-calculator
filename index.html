@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Janitorial Bid Calculator</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.45 system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#f3f5f7;color:#1c2630}
+.wrap{max-width:980px;margin:0 auto;padding:16px}h1{font-size:22px;margin:4px 0}h2{font-size:16px;margin:0 0 8px}
+.card{background:#fff;border:1px solid #d9e0e6;border-radius:8px;padding:14px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+label{display:block;font-size:12px;color:#51606d}input,select{width:100%;padding:7px;border:1px solid #b9c4cd;border-radius:5px;font:inherit}
+table{width:100%;border-collapse:collapse}th,td{padding:4px;text-align:left;font-size:13px}th{color:#51606d;font-weight:600}
+td input,td select{padding:5px}button{padding:8px 14px;border:0;border-radius:6px;background:#0b6b57;color:#fff;font:inherit;cursor:pointer}
+button.sec{background:#e4eaee;color:#1c2630}button.x{background:#fff;color:#a33;padding:4px 8px;border:1px solid #d9b}
+.big{font-size:30px;font-weight:700;color:#0b6b57}.kv{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dotted #ccd5db}
+.note{font-size:12px;color:#51606d}.warn{color:#a33}.up{background:#fff8e1;border-color:#f0d680}
+#quote{display:none}.hide{display:none}
+@media print{body{background:#fff}.wrap>*:not(#quote){display:none!important}#quote{display:block!important;border:0;padding:0}.wrap{padding:0}}
+.q h1{font-size:24px}.q table td,.q table th{border-bottom:1px solid #ccc;padding:6px 4px;font-size:14px}.q .tot{font-size:22px;font-weight:700}
+</style></head><body><div class="wrap">
+<h1>Janitorial Bid Calculator <span class="note" id="tierTag"></span></h1>
+<p class="note">Works offline. Nothing you type leaves this device. The sq ft per hour figures are starting rates, not a standard: edit them to match your crews before you quote.</p>
+
+<div class="card"><h2>1. Your costs</h2><div class="grid" id="settings"></div></div>
+
+<div class="card"><h2>2. Areas</h2>
+<table><thead><tr><th>Area name</th><th>Type</th><th>Sqft</th><th>Days / week</th><th class="pro">Sqft per hour</th><th>Hrs / month</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<p><button class="sec" id="add">+ Add area</button>
+<span class="pro"> <button class="sec" id="imp">Import CSV</button> <button class="sec" id="exp">Export CSV</button><input type="file" id="file" accept=".csv,text/csv" class="hide"></span></p>
+<p class="note warn" id="err"></p>
+<div id="ratesBox" class="pro"><details><summary>Edit starting productivity rates (sqft per labor hour; edit to match your crews)</summary><div class="grid" id="rates" style="margin-top:8px"></div></details></div>
+</div>
+
+<div class="card"><h2>3. Your bid</h2>
+<div class="big" id="price"></div><div class="note" id="floorNote"></div>
+<div id="kv" style="margin-top:8px"></div></div>
+
+<div class="card pro"><h2>4. Save and print</h2>
+<div class="grid"><div><label>Your company name</label><input id="co"></div><div><label>Client name</label><input id="cl"></div>
+<div><label>Site address</label><input id="ad"></div><div><label>Quote valid for (days)</label><input id="vd" type="number" value="30"></div></div>
+<p><button id="print">Print / save as PDF quote</button> <button class="sec" id="save">Save this bid in browser</button>
+<select id="saved" style="width:auto"></select> <button class="sec" id="load">Load</button> <button class="sec" id="del">Delete</button></p>
+<p class="note">Saved bids stay in this browser only. Export CSV to keep a copy elsewhere.</p></div>
+
+<div class="card up lite"><b>Free version: one building, five area types.</b>
+<p>The full version adds unlimited areas, editable rates per type, a printable client quote, CSV import/export, saved bids and an Excel template.</p><p>Get the full version: unlimited areas, printable client quote, Excel template.</p><p><a href="https://buy.polar.sh/polar_cl_8psDubboCoc6Ejkx9KJtyC2Kg68N4cYm3OSoS2PhXKn">Get the Pro version</a></p></div>
+
+<div class="card q pro" id="quote"></div>
+<p class="note">GridFoundry. Built with AI assistance; formulas verified against worked examples. Estimates only: walk the site and adjust before you commit to a price.</p>
+</div>
+<script>
+/* GridFoundry Janitorial Bid Calculator - core math (ES3, no dependencies).
+   Productivity rates are GridFoundry starting rates (edit them to match your crews) (square feet cleaned per labor hour
+   for a routine nightly service). They are NOT taken from ISSA or any published standard.
+   Edit them to match your crew. */
+var TYPES = [
+  { id: 'open',   name: 'Open office / carpet',          rate: 4000, note: 'Vacuum, trash, spot-clean, dust surfaces' },
+  { id: 'priv',   name: 'Private offices',               rate: 3000, note: 'Furniture obstacles slow vacuuming' },
+  { id: 'rest',   name: 'Restrooms',                     rate: 800,  note: 'Fixtures, mop, restock; slowest area type' },
+  { id: 'break',  name: 'Break room / kitchenette',      rate: 1500, note: 'Counters, sink, appliances exterior, floor' },
+  { id: 'lobby',  name: 'Lobby / hallway (hard floor)',  rate: 3500, note: 'Dust mop / damp mop, glass, entry mats' },
+  { id: 'conf',   name: 'Conference room',               rate: 3500, note: 'Low soil, tables and chairs' },
+  { id: 'class',  name: 'Classroom / waiting room',      rate: 2500, note: 'Desks or seating, high-touch wipe' },
+  { id: 'ware',   name: 'Warehouse / low-touch space',   rate: 6000, note: 'Sweep or auto-scrub, trash only' }
+];
+var LITE_TYPE_COUNT = 5;
+
+var DEFAULTS = {
+  wage: 16, burden: 0.15, supplies: 0.08, overhead: 0.12, profit: 0.15,
+  setupMin: 20, weeksPerMonth: 52 / 12, minPrice: 400
+};
+
+function rateFor(typeId, rates) {
+  var i;
+  if (rates && rates[typeId] > 0) { return rates[typeId]; }
+  for (i = 0; i < TYPES.length; i++) { if (TYPES[i].id === typeId) { return TYPES[i].rate; } }
+  return 0;
+}
+
+/* s = settings, areas = [{name,type,sqft,days,rate(optional override)}], rates = optional {typeId: rate} */
+function calc(s, areas, rates) {
+  var i, a, r, hpv, areaHours = 0, sqft = 0, maxDays = 0, rows = [];
+  for (i = 0; i < areas.length; i++) {
+    a = areas[i];
+    r = a.rate > 0 ? a.rate : rateFor(a.type, rates);
+    hpv = (r > 0 && a.sqft > 0) ? a.sqft / r : 0;
+    var hm = hpv * a.days * s.weeksPerMonth;
+    areaHours += hm; sqft += (a.sqft > 0 ? a.sqft : 0);
+    if (a.days > maxDays && a.sqft > 0) { maxDays = a.days; }
+    rows.push({ name: a.name, type: a.type, sqft: a.sqft, days: a.days, rate: r, hoursPerVisit: hpv, hoursPerMonth: hm });
+  }
+  var setupHours = s.setupMin / 60 * maxDays * s.weeksPerMonth;
+  var hours = areaHours + setupHours;
+  var labor = hours * s.wage * (1 + s.burden);
+  var supplies = labor * s.supplies;
+  var direct = labor + supplies;
+  var div = 1 - s.overhead - s.profit;
+  var raw = div > 0 ? direct / div : 0;
+  var price = raw > s.minPrice ? raw : s.minPrice;
+  return {
+    rows: rows, areaHours: areaHours, setupHours: setupHours, hours: hours,
+    labor: labor, supplies: supplies, direct: direct, rawPrice: raw, price: price,
+    floorApplied: raw < s.minPrice, sqft: sqft,
+    perSqft: sqft > 0 ? price / sqft : 0,
+    billRate: hours > 0 ? price / hours : 0,
+    margin: price - direct
+  };
+}
+
+function money(n) {
+  var neg = n < 0, s = (Math.round(Math.abs(n) * 100) / 100).toFixed(2), p = s.split('.'), x = p[0], o = '';
+  while (x.length > 3) { o = ',' + x.slice(-3) + o; x = x.slice(0, -3); }
+  return (neg ? '-$' : '$') + x + o + '.' + p[1];
+}
+
+/* CSV: header row optional. Columns: area name, type (id or name), sqft, days per week */
+function splitCsvLine(line) {
+  var out = [], cur = '', q = false, i, ch;
+  for (i = 0; i < line.length; i++) {
+    ch = line.charAt(i);
+    if (q) { if (ch === '"') { if (line.charAt(i + 1) === '"') { cur += '"'; i++; } else { q = false; } } else { cur += ch; } }
+    else if (ch === '"') { q = true; }
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else { cur += ch; }
+  }
+  out.push(cur);
+  return out;
+}
+function typeIdFrom(txt) {
+  var t = String(txt).replace(/^\s+|\s+$/g, '').toLowerCase(), i;
+  for (i = 0; i < TYPES.length; i++) { if (TYPES[i].id === t || TYPES[i].name.toLowerCase() === t) { return TYPES[i].id; } }
+  return '';
+}
+function parseCsv(text) {
+  var lines = String(text).split(/\r?\n/), out = [], errors = [], i, c, sq, d, ty;
+  for (i = 0; i < lines.length; i++) {
+    if (!/\S/.test(lines[i])) { continue; }
+    c = splitCsvLine(lines[i]);
+    sq = parseFloat(String(c[2]).replace(/[, ]/g, '')); d = parseFloat(c[3]); ty = typeIdFrom(c[1]);
+    if (isNaN(sq) && i === 0) { continue; } /* header */
+    if (!ty || isNaN(sq) || isNaN(d) || sq < 0 || d < 0 || d > 7) { errors.push('Line ' + (i + 1) + ': check type, sqft, days (0-7)'); continue; }
+    out.push({ name: c[0], type: ty, sqft: sq, days: d });
+  }
+  return { areas: out, errors: errors };
+}
+function toCsv(areas) {
+  var o = ['Area,Type,Sqft,Days per week'], i, a;
+  for (i = 0; i < areas.length; i++) {
+    a = areas[i];
+    o.push('"' + String(a.name).replace(/"/g, '""') + '",' + a.type + ',' + a.sqft + ',' + a.days);
+  }
+  return o.join('\r\n');
+}
+
+var TIER = 'lite';
+var PRO = TIER === 'pro';
+var S = {}, areas = [], rates = {};
+var $ = function (id) { return document.getElementById(id); };
+function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+var FIELDS = [['wage','Cleaner hourly wage ($)',0.01],['burden','Payroll burden (0.15 = 15%)',0.01],['supplies','Supplies, % of labor (0.08 = 8%)',0.01],
+  ['overhead','Overhead % of price (0.12)',0.01],['profit','Profit % of price (0.15)',0.01],['setupMin','Setup + travel min per visit',1],['minPrice','Minimum monthly price ($)',1]];
+function init() {
+  var k, d = DEFAULTS; for (k in d) { S[k] = d[k]; }
+  $('tierTag').textContent = PRO ? '- Pro' : '- Free';
+  var els = document.getElementsByClassName(PRO ? 'lite' : 'pro'), i;
+  for (i = els.length - 1; i >= 0; i--) { els[i].style.display = 'none'; }
+  if (!PRO) { $('quote').parentNode.removeChild($('quote')); }
+  var h = '';
+  for (i = 0; i < FIELDS.length; i++) { h += '<div><label>' + FIELDS[i][1] + '</label><input type="number" step="' + FIELDS[i][2] + '" id="s_' + FIELDS[i][0] + '" value="' + S[FIELDS[i][0]] + '"></div>'; }
+  $('settings').innerHTML = h;
+  for (i = 0; i < FIELDS.length; i++) { $('s_' + FIELDS[i][0]).oninput = recalc; }
+  if (PRO) {
+    h = ''; for (i = 0; i < TYPES.length; i++) { h += '<div><label>' + esc(TYPES[i].name) + '</label><input type="number" id="r_' + TYPES[i].id + '" value="' + TYPES[i].rate + '"></div>'; }
+    $('rates').innerHTML = h; for (i = 0; i < TYPES.length; i++) { $('r_' + TYPES[i].id).oninput = recalc; }
+  }
+  areas = [{ name: 'Open office', type: 'open', sqft: 3000, days: 5 }, { name: 'Restrooms', type: 'rest', sqft: 300, days: 5 }];
+  $('add').onclick = function () {
+    if (!PRO && areas.length >= LITE_TYPE_COUNT) { $('err').textContent = 'Free version is limited to 5 areas.'; return; }
+    areas.push({ name: 'Area ' + (areas.length + 1), type: 'open', sqft: 1000, days: 5 }); draw();
+  };
+  if (PRO) wirePro();
+  draw();
+}
+function typeList() { return PRO ? TYPES : TYPES.slice(0, LITE_TYPE_COUNT); }
+function draw() {
+  var h = '', i, j, a, tl = typeList();
+  for (i = 0; i < areas.length; i++) {
+    a = areas[i]; h += '<tr><td><input data-i="' + i + '" data-f="name" value="' + esc(a.name) + '"></td><td><select data-i="' + i + '" data-f="type">';
+    for (j = 0; j < tl.length; j++) { h += '<option value="' + tl[j].id + '"' + (tl[j].id === a.type ? ' selected' : '') + '>' + esc(tl[j].name) + '</option>'; }
+    h += '</select></td><td><input type="number" min="0" data-i="' + i + '" data-f="sqft" value="' + a.sqft + '"></td>'
+      + '<td><input type="number" min="0" max="7" step="0.5" data-i="' + i + '" data-f="days" value="' + a.days + '"></td>'
+      + '<td class="pro"><input type="number" min="0" data-i="' + i + '" data-f="rate" placeholder="default" value="' + (a.rate || '') + '"></td>'
+      + '<td id="hm' + i + '"></td><td><button class="x" data-del="' + i + '">x</button></td></tr>';
+  }
+  $('rows').innerHTML = h;
+  var inp = $('rows').getElementsByTagName('input'), sel = $('rows').getElementsByTagName('select'), b = $('rows').getElementsByTagName('button');
+  for (i = 0; i < inp.length; i++) { inp[i].oninput = edit; } for (i = 0; i < sel.length; i++) { sel[i].onchange = edit; }
+  for (i = 0; i < b.length; i++) { b[i].onclick = function () { areas.splice(+this.getAttribute('data-del'), 1); draw(); }; }
+  if (!PRO) { var p = $('rows').getElementsByClassName('pro'); for (i = p.length - 1; i >= 0; i--) { p[i].style.display = 'none'; } }
+  recalc();
+}
+function edit() {
+  var i = +this.getAttribute('data-i'), f = this.getAttribute('data-f');
+  areas[i][f] = (f === 'name' || f === 'type') ? this.value : (parseFloat(this.value) || 0); recalc();
+}
+function readSettings() {
+  var i, v; for (i = 0; i < FIELDS.length; i++) { v = parseFloat($('s_' + FIELDS[i][0]).value); S[FIELDS[i][0]] = isNaN(v) ? 0 : v; }
+  S.weeksPerMonth = 52 / 12;
+  if (PRO) { rates = {}; for (i = 0; i < TYPES.length; i++) { v = parseFloat($('r_' + TYPES[i].id).value); if (v > 0) { rates[TYPES[i].id] = v; } } }
+}
+var R;
+function recalc() {
+  readSettings(); R = calc(S, areas, rates); var i;
+  for (i = 0; i < R.rows.length; i++) { var c = $('hm' + i); if (c) { c.textContent = R.rows[i].hoursPerMonth.toFixed(1); } }
+  $('price').textContent = money(R.price) + ' / month';
+  $('floorNote').textContent = R.floorApplied ? 'Minimum monthly price applied (calculated ' + money(R.rawPrice) + ').' : '';
+  var badMargin = (1 - S.overhead - S.profit <= 0);
+  if (badMargin) {
+    $('price').textContent = 'Cannot price: overhead + profit is 100% or more';
+    $('floorNote').textContent = 'WARNING: overhead % + profit % must add up to less than 100% (0.12 + 0.15 = 0.27 means 27%). The figures below are not a valid bid.';
+  }
+  $('floorNote').style.color = badMargin ? '#b00020' : ''; $('floorNote').style.fontWeight = badMargin ? '700' : '';
+  var kv = [['Labor hours per month', R.hours.toFixed(1) + ' (cleaning ' + R.areaHours.toFixed(1) + ' + setup/travel ' + R.setupHours.toFixed(1) + ')'],
+    ['Labor cost (wage + burden)', money(R.labor)], ['Supplies', money(R.supplies)], ['Direct cost', money(R.direct)],
+    ['Overhead + profit in price', money(R.margin)], ['Price per sqft per month', '$' + R.perSqft.toFixed(3)], ['Effective billing rate per labor hour', money(R.billRate)],
+    ['Annual contract value', money(R.price * 12)]], h = '';
+  for (i = 0; i < kv.length; i++) { h += '<div class="kv"><span>' + kv[i][0] + '</span><b>' + kv[i][1] + '</b></div>'; }
+  $('kv').innerHTML = h;
+  if (PRO) quote();
+}
+function quote() {
+  var h = '<h1>' + esc($('co').value || 'Your Company') + '</h1><h2>Commercial Cleaning Proposal</h2>'
+    + '<p><b>Prepared for:</b> ' + esc($('cl').value) + '<br><b>Site:</b> ' + esc($('ad').value) + '<br><b>Date:</b> ' + new Date().toISOString().slice(0, 10) + '</p>'
+    + '<table><tr><th>Area</th><th>Sqft</th><th>Days / week</th></tr>', i, r;
+  for (i = 0; i < R.rows.length; i++) { r = R.rows[i]; h += '<tr><td>' + esc(r.name) + '</td><td>' + r.sqft + '</td><td>' + r.days + '</td></tr>'; }
+  h += '</table><p class="tot">Monthly price: ' + money(R.price) + '</p><p>Quote valid for ' + (parseInt($('vd').value, 10) || 30) + ' days. '
+    + 'Price covers routine service on the schedule above, with labor and standard supplies. Floor stripping, carpet extraction, window cleaning above reach and other special work are quoted separately.</p>'
+    + '<p>Accepted by: ______________________ &nbsp; Date: ____________</p>';
+  $('quote').innerHTML = h;
+}
+function wirePro() {
+  var ids = ['co', 'cl', 'ad', 'vd'], i; for (i = 0; i < ids.length; i++) { $(ids[i]).oninput = recalc; }
+  $('print').onclick = function () { quote(); window.print(); };
+  $('exp').onclick = function () {
+    var b = new Blob([toCsv(areas)], { type: 'text/csv' }), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'bid-areas.csv'; a.click();
+  };
+  $('imp').onclick = function () { $('file').click(); };
+  $('file').onchange = function () {
+    var f = this.files[0]; if (!f) { return; } var rd = new FileReader();
+    rd.onload = function () { var p = parseCsv(rd.result); $('err').textContent = p.errors.join(' | '); if (p.areas.length) { areas = p.areas; draw(); } };
+    rd.readAsText(f); this.value = '';
+  };
+  function store() { try { return JSON.parse(localStorage.getItem('gf_bids') || '{}'); } catch (e) { return {}; } }
+  function list() { var s = store(), h = '', k; for (k in s) { h += '<option>' + esc(k) + '</option>'; } $('saved').innerHTML = h; }
+  $('save').onclick = function () {
+    var n = $('cl').value || $('ad').value || ('Bid ' + new Date().toISOString().slice(0, 16)), s = store();
+    s[n] = { S: S, areas: areas, rates: rates, co: $('co').value, cl: $('cl').value, ad: $('ad').value }; localStorage.setItem('gf_bids', JSON.stringify(s)); list();
+  };
+  $('load').onclick = function () {
+    var b = store()[$('saved').value]; if (!b) { return; } areas = b.areas; var k;
+    for (k in b.S) { if ($('s_' + k)) { $('s_' + k).value = b.S[k]; } } for (k in b.rates) { if ($('r_' + k)) { $('r_' + k).value = b.rates[k]; } }
+    $('co').value = b.co || ''; $('cl').value = b.cl || ''; $('ad').value = b.ad || ''; draw();
+  };
+  $('del').onclick = function () { var s = store(); delete s[$('saved').value]; localStorage.setItem('gf_bids', JSON.stringify(s)); list(); };
+  list();
+}
+init();
+</script></body></html>
